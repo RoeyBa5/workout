@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { ExerciseLog, deleteExerciseLog } from '@/lib/supabase';
 import { getWeekConfig } from '@/lib/program';
+import ConfirmDialog from './ConfirmDialog';
 
 interface WeightHistoryProps {
   logs: ExerciseLog[];
@@ -11,6 +12,7 @@ interface WeightHistoryProps {
 
 export default function WeightHistory({ logs, onDelete }: WeightHistoryProps) {
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   if (logs.length === 0) return null;
 
@@ -36,17 +38,29 @@ export default function WeightHistory({ logs, onDelete }: WeightHistoryProps) {
   // Calculate max weight for bar scaling
   const maxWeight = Math.max(...logs.map(l => l.weight));
 
-  const handleDelete = async (logId: string) => {
-    if (!confirm('Delete this log entry?')) return;
+  const handleDeleteClick = (logId: string) => {
+    setConfirmDeleteId(logId);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!confirmDeleteId) return;
     
-    setDeletingId(logId);
-    const success = await deleteExerciseLog(logId);
+    setDeletingId(confirmDeleteId);
+    setConfirmDeleteId(null);
+    
+    const success = await deleteExerciseLog(confirmDeleteId);
     
     if (success && onDelete) {
       onDelete();
     }
     setDeletingId(null);
   };
+
+  const handleCancelDelete = () => {
+    setConfirmDeleteId(null);
+  };
+
+  const logToDelete = logs.find(log => log.id === confirmDeleteId);
 
   return (
     <div>
@@ -73,7 +87,7 @@ export default function WeightHistory({ logs, onDelete }: WeightHistoryProps) {
               </div>
             </div>
             <button
-              onClick={() => handleDelete(log.id)}
+              onClick={() => handleDeleteClick(log.id)}
               disabled={deletingId === log.id}
               className="w-7 h-7 flex items-center justify-center text-red-400 hover:text-red-300 hover:bg-red-500/10 rounded transition-colors disabled:opacity-50"
               title="Delete log"
@@ -89,6 +103,16 @@ export default function WeightHistory({ logs, onDelete }: WeightHistoryProps) {
           </div>
         ))}
       </div>
+
+      <ConfirmDialog
+        isOpen={confirmDeleteId !== null}
+        title="Delete Log Entry"
+        message={logToDelete ? `Delete ${logToDelete.weight}kg from ${formatDate(logToDelete.logged_at)}?` : 'Delete this log entry?'}
+        onConfirm={handleConfirmDelete}
+        onCancel={handleCancelDelete}
+        confirmText="Delete"
+        cancelText="Cancel"
+      />
     </div>
   );
 }
