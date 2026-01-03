@@ -85,3 +85,17 @@ export async function getLatestWeight(exerciseName: string): Promise<number | nu
   return data?.weight ?? null;
 }
 
+export async function deleteExerciseLog(logId: string): Promise<boolean> {
+  const { error } = await supabase
+    .from('exercise_logs')
+    .delete()
+    .eq('id', logId);
+
+  if (error) {
+    console.error('Error deleting exercise log:', error);
+    return false;
+  }
+
+  return true;
+}
+

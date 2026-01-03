@@ -172,7 +172,7 @@ export default function ExerciseCard({ exercise, weekNumber, dayId, index }: Exe
           {/* History */}
           {history.length > 0 && !exercise.isCore && (
             <div className="mt-4">
-              <WeightHistory logs={history} />
+              <WeightHistory logs={history} onDelete={loadHistory} />
             </div>
           )}
         </div>
