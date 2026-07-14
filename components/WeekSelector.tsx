@@ -1,16 +1,17 @@
 'use client';
 
 import { useState } from 'react';
-import { getWeekConfig } from '@/lib/program';
+import { getWeekConfig, Plan } from '@/lib/program';
 
 interface WeekSelectorProps {
+  plan: Plan;
   currentWeek: number;
   onWeekChange: (week: number) => void;
 }
 
-export default function WeekSelector({ currentWeek, onWeekChange }: WeekSelectorProps) {
+export default function WeekSelector({ plan, currentWeek, onWeekChange }: WeekSelectorProps) {
   const [isOpen, setIsOpen] = useState(false);
-  const weekConfig = getWeekConfig(currentWeek);
+  const weekConfig = getWeekConfig(plan, currentWeek);
 
   return (
     <div className="relative">
@@ -39,8 +40,8 @@ export default function WeekSelector({ currentWeek, onWeekChange }: WeekSelector
       {isOpen && (
         <div className="absolute top-full left-0 right-0 mt-2 bg-[var(--card)] border border-[var(--border)] rounded-xl overflow-hidden z-50 shadow-xl">
           <div className="max-h-64 overflow-y-auto">
-            {Array.from({ length: 12 }, (_, i) => i + 1).map((week) => {
-              const config = getWeekConfig(week);
+            {Array.from({ length: plan.durationWeeks }, (_, i) => i + 1).map((week) => {
+              const config = getWeekConfig(plan, week);
               const isSelected = week === currentWeek;
               return (
                 <button

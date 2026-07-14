@@ -2,19 +2,29 @@
 
 import { useParams, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
-import { getWorkoutDay, getExercisesForWeek, getWeekConfig } from '@/lib/program';
+import {
+  getWorkoutDay,
+  getExercisesForWeek,
+  getWeekConfig,
+  getPlan,
+  getPlanForDay,
+  getPlanPhase,
+} from '@/lib/program';
 import ExerciseCard from '@/components/ExerciseCard';
 import { Suspense } from 'react';
 
 function DayContent() {
   const params = useParams();
   const searchParams = useSearchParams();
-  
+
   const dayId = params.dayId as string;
   const weekNumber = parseInt(searchParams.get('week') || '1', 10);
-  
+
   const day = getWorkoutDay(dayId);
-  const weekConfig = getWeekConfig(weekNumber);
+  // Resolve the plan from the query param, falling back to whichever plan owns the day
+  const planParam = searchParams.get('plan');
+  const plan = planParam ? getPlan(planParam) : (getPlanForDay(dayId) ?? getPlan(''));
+  const weekConfig = getWeekConfig(plan, weekNumber);
 
   if (!day) {
     return (
@@ -29,7 +39,10 @@ function DayContent() {
     );
   }
 
-  const exercises = getExercisesForWeek(day, weekNumber);
+  const exercises = getExercisesForWeek(day, weekNumber, plan);
+  const planDayIds = plan.workoutDays.map(d => d.id);
+  const isDropsetWeek =
+    plan.cardioType === 'acceleration' && getPlanPhase(plan, weekNumber) === 2;
 
   return (
     <div className="px-4 py-6 max-w-lg mx-auto">
@@ -59,12 +72,25 @@ function DayContent() {
         <div>
           <span className="text-[var(--muted)] text-sm">Week {weekNumber}</span>
           <span className="mx-2 text-[var(--border)]">•</span>
-          <span className="text-[var(--accent)] font-medium">{weekConfig.reps} reps</span>
+          <span className="text-[var(--accent)] font-medium">
+            {weekConfig.repSchemes ? `Phase ${getPlanPhase(plan, weekNumber)}` : `${weekConfig.reps} reps`}
+          </span>
         </div>
         <div className="text-sm text-[var(--muted)]">
           Rest: {weekConfig.rest}
         </div>
       </div>
+
+      {/* Cardio acceleration banner (Shortcut to Shred) */}
+      {plan.cardioType === 'acceleration' && (
+        <div className="bg-orange-500/10 border border-orange-500/30 rounded-xl p-3 mb-6 text-sm">
+          <span className="font-medium text-orange-400">🔥 Cardio acceleration:</span>{' '}
+          <span className="text-[var(--muted)]">
+            1 min of high-intensity cardio between every set.
+            {isDropsetWeek && ' On the last set of each exercise, do a cardio-accelerated rest-pause dropset.'}
+          </span>
+        </div>
+      )}
 
       {/* Exercises */}
       <div className="space-y-3">
@@ -74,6 +100,7 @@ function DayContent() {
             exercise={exercise}
             weekNumber={weekNumber}
             dayId={dayId}
+            planDayIds={planDayIds}
             index={index}
           />
         ))}
@@ -82,7 +109,7 @@ function DayContent() {
       {/* Summary */}
       <div className="mt-6 text-center text-sm text-[var(--muted)]">
         <p>{exercises.filter(e => !e.isCore).length} exercises + {exercises.filter(e => e.isCore).length} core movements</p>
-        <p className="mt-1">Estimated time: 45-60 minutes</p>
+        <p className="mt-1">Estimated time: {plan.estimatedTime}</p>
       </div>
     </div>
   );

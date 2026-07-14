@@ -10,10 +10,11 @@ interface ExerciseCardProps {
   exercise: Exercise;
   weekNumber: number;
   dayId: string;
+  planDayIds: string[];
   index: number;
 }
 
-export default function ExerciseCard({ exercise, weekNumber, dayId, index }: ExerciseCardProps) {
+export default function ExerciseCard({ exercise, weekNumber, dayId, planDayIds, index }: ExerciseCardProps) {
   const [isExpanded, setIsExpanded] = useState(false);
   const [weight, setWeight] = useState('');
   const [history, setHistory] = useState<ExerciseLog[]>([]);
@@ -28,7 +29,7 @@ export default function ExerciseCard({ exercise, weekNumber, dayId, index }: Exe
   }, [isExpanded, exercise.name]);
 
   const loadHistory = async () => {
-    const logs = await getExerciseHistory(exercise.name, 5);
+    const logs = await getExerciseHistory(exercise.name, 5, planDayIds);
     setHistory(logs);
     // Pre-fill with last weight
     if (logs.length > 0 && !weight) {

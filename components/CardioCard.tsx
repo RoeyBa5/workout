@@ -31,7 +31,7 @@ export default function CardioCard({ type, dayOfWeek, weekNumber, index }: Cardi
           <div className="text-xs text-[var(--muted)] uppercase tracking-wide">{dayOfWeek}</div>
           <h3 className="text-lg font-semibold mt-1">{session.name}</h3>
         </div>
-        <div className="bg-orange-500 bg-opacity-20 text-orange-400 text-xs font-medium px-2 py-1 rounded-full">
+        <div className="bg-orange-500/20 text-orange-400 text-xs font-medium px-2 py-1 rounded-full">
           Cardio
         </div>
       </div>

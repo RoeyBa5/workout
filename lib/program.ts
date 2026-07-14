@@ -4,7 +4,10 @@ export interface Exercise {
   id: string;
   name: string;
   sets: number;
-  reps: string; // Can be "12-15", "AMRAP", etc.
+  // Literal ("12-15", "AMRAP"), the sentinel "week" (pull sets+reps from the
+  // week config), or a repScheme key ("compound" | "isolation" | "accessory")
+  // resolved via WeekConfig.repSchemes for week-based periodization.
+  reps: string;
   notes?: string;
   isCore?: boolean;
   supersetWith?: string; // ID of exercise to superset with
@@ -17,6 +20,7 @@ export interface WorkoutDay {
   shortName: string;
   focus: string;
   exercises: Exercise[];
+  phase?: number; // For plans whose exercise list changes between phases
 }
 
 export interface WeekConfig {
@@ -25,6 +29,28 @@ export interface WeekConfig {
   sets: number;
   rest: string;
   focus: string;
+  // Maps repScheme keys (e.g. "compound") to the actual rep range for this week
+  repSchemes?: Record<string, string>;
+}
+
+// A complete, switchable training program
+export interface Plan {
+  id: string;
+  name: string;
+  shortName: string;
+  description: string;
+  durationWeeks: number;
+  weeksPerPhase: number;
+  estimatedTime: string;
+  weekConfigs: WeekConfig[];
+  workoutDays: WorkoutDay[];
+  // Labels shown next to each training day (parallel to the days shown per week)
+  dayLabels: string[];
+  cardioType: 'sessions' | 'acceleration';
+  cardioAcceleration?: {
+    note: string;
+    options: string[];
+  };
 }
 
 // Week configurations based on periodization
@@ -43,8 +69,8 @@ export const weekConfigs: WeekConfig[] = [
   { weekNumber: 12, reps: "3-5", sets: 4, rest: "2-3 min", focus: "Max strength, neural adaptations" },
 ];
 
-export function getWeekConfig(weekNumber: number): WeekConfig {
-  return weekConfigs.find(w => w.weekNumber === weekNumber) || weekConfigs[0];
+export function getWeekConfig(plan: Plan, weekNumber: number): WeekConfig {
+  return plan.weekConfigs.find(w => w.weekNumber === weekNumber) || plan.weekConfigs[0];
 }
 
 // Day 1: Push A - Chest + Triceps
@@ -584,15 +610,23 @@ export const cardioSessions = {
 export const workoutDays: WorkoutDay[] = [day1, day2, day3, day4, day5];
 
 // Get exercises with proper sets/reps for the week
-export function getExercisesForWeek(day: WorkoutDay, weekNumber: number): Exercise[] {
-  const weekConfig = getWeekConfig(weekNumber);
-  
+export function getExercisesForWeek(day: WorkoutDay, weekNumber: number, plan: Plan): Exercise[] {
+  const weekConfig = getWeekConfig(plan, weekNumber);
+
   return day.exercises.map(exercise => {
+    // "week" sentinel: take both sets and reps from the week config
     if (exercise.reps === "week") {
       return {
         ...exercise,
         sets: weekConfig.sets,
         reps: weekConfig.reps,
+      };
+    }
+    // repScheme key (e.g. "compound"): resolve reps, keep the exercise's own sets
+    if (weekConfig.repSchemes && weekConfig.repSchemes[exercise.reps]) {
+      return {
+        ...exercise,
+        reps: weekConfig.repSchemes[exercise.reps],
       };
     }
     return exercise;
@@ -610,8 +644,351 @@ export const weeklySchedule = [
   { day: "Sunday", workout: "steady-state", type: "cardio" },
 ];
 
-// Get workout day by ID
+// ============================================================================
+// PLANS
+// ============================================================================
+
+export const DEFAULT_PLAN_ID = 'hybrid';
+
+// Plan 1: the original 12-week hybrid strength + conditioning program
+const hybridPlan: Plan = {
+  id: 'hybrid',
+  name: '12-Week Hybrid Strength',
+  shortName: 'Hybrid Strength',
+  description: 'Strength + conditioning. 5 lifting days, 2 cardio days, weekly periodization.',
+  durationWeeks: 12,
+  weeksPerPhase: 4,
+  estimatedTime: '45-60 min',
+  weekConfigs,
+  workoutDays: [day1, day2, day3, day4, day5],
+  dayLabels: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'],
+  cardioType: 'sessions',
+};
+
+// ----------------------------------------------------------------------------
+// Plan 2: Jim Stoppani's 6-Week Shortcut to Shred
+// 6 workouts, 2 phases (weeks 1-3 / 4-6). Cardio acceleration between every set.
+// Reps periodize weekly and move in opposite directions for the multi-joint
+// ("compound") vs single-joint ("isolation") workouts.
+// ----------------------------------------------------------------------------
+
+const s2sWeekConfigs: WeekConfig[] = [
+  {
+    weekNumber: 1, reps: '9-11', sets: 4, rest: '1 min cardio',
+    focus: 'Phase 1 · Moderate — cardio acceleration between every set',
+    repSchemes: { compound: '9-11', isolation: '12-15', accessory: '9-11' },
+  },
+  {
+    weekNumber: 2, reps: '6-8', sets: 4, rest: '1 min cardio',
+    focus: 'Phase 1 · Heavy — cardio acceleration between every set',
+    repSchemes: { compound: '6-8', isolation: '16-20', accessory: '7-8' },
+  },
+  {
+    weekNumber: 3, reps: '2-5', sets: 4, rest: '1 min cardio',
+    focus: 'Phase 1 · Max strength — cardio acceleration between every set',
+    repSchemes: { compound: '2-5', isolation: '21-30', accessory: '5-6' },
+  },
+  {
+    weekNumber: 4, reps: '9-11', sets: 4, rest: 'RP dropset',
+    focus: 'Phase 2 · Moderate — rest-pause dropset on the last set',
+    repSchemes: { compound: '9-11', isolation: '12-15', accessory: '9-11' },
+  },
+  {
+    weekNumber: 5, reps: '6-8', sets: 4, rest: 'RP dropset',
+    focus: 'Phase 2 · Heavy — rest-pause dropset on the last set',
+    repSchemes: { compound: '6-8', isolation: '16-20', accessory: '7-8' },
+  },
+  {
+    weekNumber: 6, reps: '2-5', sets: 4, rest: 'RP dropset',
+    focus: 'Phase 2 · Max strength — rest-pause dropset on the last set',
+    repSchemes: { compound: '2-5', isolation: '21-30', accessory: '5-6' },
+  },
+];
+
+// Helper to cut down on boilerplate when defining S2S exercises
+function ex(
+  id: string,
+  name: string,
+  sets: number,
+  reps: string,
+  opts: { core?: boolean; gif?: string; notes?: string } = {}
+): Exercise {
+  return {
+    id,
+    name,
+    sets,
+    reps,
+    isCore: opts.core,
+    exerciseDbId: opts.gif,
+    notes: opts.notes,
+  };
+}
+
+// --- Phase 1 (weeks 1-3) ---
+const s2sP1W1: WorkoutDay = {
+  id: 's2s-p1-w1', phase: 1,
+  name: 'Workout 1 — Chest, Triceps, Abs (Multi-Joint)',
+  shortName: 'Chest / Tri / Abs — Heavy',
+  focus: 'Chest, Triceps, Abs',
+  exercises: [
+    ex('s2s-p1-w1-e1', 'Bench Press', 4, 'compound', { gif: '0025' }),
+    ex('s2s-p1-w1-e2', 'Incline Dumbbell Press', 3, 'compound', { gif: '0314' }),
+    ex('s2s-p1-w1-e3', 'Decline Smith Machine Press', 3, 'compound'),
+    ex('s2s-p1-w1-e4', 'Dips', 4, 'compound', { gif: '0310' }),
+    ex('s2s-p1-w1-e5', 'Close-Grip Bench Press', 4, 'compound'),
+    ex('s2s-p1-w1-e6', 'Cable Crunch', 3, 'accessory', { core: true }),
+    ex('s2s-p1-w1-e7', 'Smith Machine Hip Thrust', 3, 'accessory', { gif: '0604' }),
+  ],
+};
+
+const s2sP1W2: WorkoutDay = {
+  id: 's2s-p1-w2', phase: 1,
+  name: 'Workout 2 — Shoulders, Legs, Calves (Multi-Joint)',
+  shortName: 'Shoulders / Legs — Heavy',
+  focus: 'Shoulders, Legs, Calves',
+  exercises: [
+    ex('s2s-p1-w2-e1', 'Barbell Shoulder Press', 4, 'compound'),
+    ex('s2s-p1-w2-e2', 'Alternating Dumbbell Shoulder Press (Standing)', 3, 'compound'),
+    ex('s2s-p1-w2-e3', 'Smith Machine One-Arm Upright Row', 3, 'compound'),
+    ex('s2s-p1-w2-e4', 'Squat', 4, 'compound'),
+    ex('s2s-p1-w2-e5', 'Deadlift', 3, 'compound'),
+    ex('s2s-p1-w2-e6', 'Walking Lunge', 3, 'compound', { gif: '1460' }),
+    ex('s2s-p1-w2-e7', 'Standing Calf Raise', 3, 'accessory', { gif: '1373' }),
+    ex('s2s-p1-w2-e8', 'Seated Calf Raise', 3, 'accessory'),
+  ],
+};
+
+const s2sP1W3: WorkoutDay = {
+  id: 's2s-p1-w3', phase: 1,
+  name: 'Workout 3 — Back, Traps, Biceps (Multi-Joint)',
+  shortName: 'Back / Traps / Biceps — Heavy',
+  focus: 'Back, Traps, Biceps',
+  exercises: [
+    ex('s2s-p1-w3-e1', 'Barbell Bent Over Row', 4, 'compound'),
+    ex('s2s-p1-w3-e2', 'Dumbbell Bent-Over Row', 3, 'compound'),
+    ex('s2s-p1-w3-e3', 'Seated Cable Row', 3, 'compound', { gif: '0861' }),
+    ex('s2s-p1-w3-e4', 'Barbell Shrug', 4, 'compound', { gif: '0047' }),
+    ex('s2s-p1-w3-e5', 'Barbell Curl', 3, 'compound', { gif: '0031' }),
+    ex('s2s-p1-w3-e6', 'Barbell or EZ-Bar Preacher Curl', 3, 'compound'),
+    ex('s2s-p1-w3-e7', 'Reverse-Grip Barbell Curl', 3, 'compound'),
+    ex('s2s-p1-w3-e8', 'Barbell Wrist Curl', 3, 'compound'),
+  ],
+};
+
+const s2sP1W4: WorkoutDay = {
+  id: 's2s-p1-w4', phase: 1,
+  name: 'Workout 4 — Chest, Triceps, Abs (Single-Joint)',
+  shortName: 'Chest / Tri / Abs — Iso',
+  focus: 'Chest, Triceps, Abs',
+  exercises: [
+    ex('s2s-p1-w4-e1', 'Incline Dumbbell Flye', 3, 'isolation'),
+    ex('s2s-p1-w4-e2', 'Dumbbell Flye', 3, 'isolation'),
+    ex('s2s-p1-w4-e3', 'Cable Crossover', 3, 'isolation', { gif: '0160' }),
+    ex('s2s-p1-w4-e4', 'Triceps Pressdown', 3, 'isolation', { gif: '0860' }),
+    ex('s2s-p1-w4-e5', 'Overhead Dumbbell Extension', 3, 'isolation', { gif: '0819' }),
+    ex('s2s-p1-w4-e6', 'Cable Lying Triceps Extension', 3, 'isolation'),
+    ex('s2s-p1-w4-e7', 'Crunch', 3, 'isolation', { core: true }),
+    ex('s2s-p1-w4-e8', 'Standing Oblique Cable Crunch', 3, 'isolation', { core: true }),
+  ],
+};
+
+const s2sP1W5: WorkoutDay = {
+  id: 's2s-p1-w5', phase: 1,
+  name: 'Workout 5 — Shoulders, Legs, Calves (Single-Joint)',
+  shortName: 'Shoulders / Legs — Iso',
+  focus: 'Shoulders, Legs, Calves',
+  exercises: [
+    ex('s2s-p1-w5-e1', 'Dumbbell Lateral Raise', 3, 'isolation', { gif: '0396' }),
+    ex('s2s-p1-w5-e2', 'Barbell Front Raise', 3, 'isolation'),
+    ex('s2s-p1-w5-e3', 'Dumbbell Bent-Over Lateral Raise', 3, 'isolation', { gif: '0253' }),
+    ex('s2s-p1-w5-e4', 'Leg Extension', 4, 'isolation', { gif: '0582' }),
+    ex('s2s-p1-w5-e5', 'Leg Curl', 4, 'isolation', { gif: '0576' }),
+    ex('s2s-p1-w5-e6', 'Seated Calf Raise', 3, 'isolation'),
+    ex('s2s-p1-w5-e7', 'Donkey or Leg Press Calf Raise', 3, 'isolation'),
+  ],
+};
+
+const s2sP1W6: WorkoutDay = {
+  id: 's2s-p1-w6', phase: 1,
+  name: 'Workout 6 — Back, Traps, Biceps (Single-Joint)',
+  shortName: 'Back / Traps / Biceps — Iso',
+  focus: 'Back, Traps, Biceps',
+  exercises: [
+    ex('s2s-p1-w6-e1', 'Lat Pulldown', 3, 'isolation', { gif: '0560' }),
+    ex('s2s-p1-w6-e2', 'Reverse-Grip Pulldown', 3, 'isolation'),
+    ex('s2s-p1-w6-e3', 'Straight-Arm Pulldown', 3, 'isolation'),
+    ex('s2s-p1-w6-e4', 'Smith Machine Behind-the-Back Shrug', 4, 'isolation'),
+    ex('s2s-p1-w6-e5', 'Incline Dumbbell Curl', 3, 'isolation', { gif: '0320' }),
+    ex('s2s-p1-w6-e6', 'High Cable Curl', 3, 'isolation'),
+    ex('s2s-p1-w6-e7', 'Rope Cable Curl', 3, 'isolation'),
+    ex('s2s-p1-w6-e8', 'Dumbbell Reverse Wrist Curl', 3, 'isolation'),
+  ],
+};
+
+// --- Phase 2 (weeks 4-6): exercise swaps + rest-pause dropset on the last set ---
+const s2sP2W1: WorkoutDay = {
+  id: 's2s-p2-w1', phase: 2,
+  name: 'Workout 1 — Chest, Triceps, Abs (Multi-Joint)',
+  shortName: 'Chest / Tri / Abs — Heavy',
+  focus: 'Chest, Triceps, Abs',
+  exercises: [
+    ex('s2s-p2-w1-e1', 'Bench Press', 4, 'compound', { gif: '0025' }),
+    ex('s2s-p2-w1-e2', 'Incline Bench Press', 3, 'compound'),
+    ex('s2s-p2-w1-e3', 'Decline Dumbbell Press', 3, 'compound'),
+    ex('s2s-p2-w1-e4', 'Dips', 4, 'compound', { gif: '0310' }),
+    ex('s2s-p2-w1-e5', 'Close-Grip Bench Press', 4, 'compound'),
+    ex('s2s-p2-w1-e6', 'Smith Machine Crunch', 3, 'accessory', { core: true }),
+    ex('s2s-p2-w1-e7', 'Hanging Leg Raise', 3, 'accessory', { core: true }),
+  ],
+};
+
+const s2sP2W2: WorkoutDay = {
+  id: 's2s-p2-w2', phase: 2,
+  name: 'Workout 2 — Shoulders, Legs, Calves (Multi-Joint)',
+  shortName: 'Shoulders / Legs — Heavy',
+  focus: 'Shoulders, Legs, Calves',
+  exercises: [
+    ex('s2s-p2-w2-e1', 'Barbell Shoulder Press', 4, 'compound'),
+    ex('s2s-p2-w2-e2', 'Dumbbell Shoulder Press (Seated)', 3, 'compound', { gif: '0405' }),
+    ex('s2s-p2-w2-e3', 'Dumbbell Upright Row', 3, 'compound'),
+    ex('s2s-p2-w2-e4', 'Squat', 4, 'compound'),
+    ex('s2s-p2-w2-e5', 'Deadlift', 3, 'compound'),
+    ex('s2s-p2-w2-e6', 'Leg Press', 3, 'compound', { gif: '0573' }),
+    ex('s2s-p2-w2-e7', 'Standing Calf Raise', 3, 'accessory', { gif: '1373' }),
+    ex('s2s-p2-w2-e8', 'Seated Calf Raise', 3, 'accessory'),
+  ],
+};
+
+const s2sP2W3: WorkoutDay = {
+  id: 's2s-p2-w3', phase: 2,
+  name: 'Workout 3 — Back, Traps, Biceps (Multi-Joint)',
+  shortName: 'Back / Traps / Biceps — Heavy',
+  focus: 'Back, Traps, Biceps',
+  exercises: [
+    ex('s2s-p2-w3-e1', 'Barbell Bent Over Row', 4, 'compound'),
+    ex('s2s-p2-w3-e2', 'Incline Dumbbell Row', 3, 'compound'),
+    ex('s2s-p2-w3-e3', 'Seated Cable Row', 3, 'compound', { gif: '0861' }),
+    ex('s2s-p2-w3-e4', 'Barbell Shrug', 4, 'compound', { gif: '0047' }),
+    ex('s2s-p2-w3-e5', 'Barbell Curl', 3, 'compound', { gif: '0031' }),
+    ex('s2s-p2-w3-e6', 'Seated Barbell Curl', 3, 'compound'),
+    ex('s2s-p2-w3-e7', 'Reverse-Grip Barbell or EZ-Bar Curl', 3, 'compound'),
+    ex('s2s-p2-w3-e8', 'Behind-The-Back Wrist Curl', 3, 'compound'),
+  ],
+};
+
+const s2sP2W4: WorkoutDay = {
+  id: 's2s-p2-w4', phase: 2,
+  name: 'Workout 4 — Chest, Triceps, Abs (Single-Joint)',
+  shortName: 'Chest / Tri / Abs — Iso',
+  focus: 'Chest, Triceps, Abs',
+  exercises: [
+    ex('s2s-p2-w4-e1', 'Cable Crossover from Low Pulley', 4, 'isolation', { gif: '0160' }),
+    ex('s2s-p2-w4-e2', 'Cable Crossover', 3, 'isolation', { gif: '0160' }),
+    ex('s2s-p2-w4-e3', 'Dumbbell Flye', 3, 'isolation'),
+    ex('s2s-p2-w4-e4', 'Overhead Cable Triceps Extension', 3, 'isolation', { gif: '0819' }),
+    ex('s2s-p2-w4-e5', 'Lying Triceps Extension', 3, 'isolation'),
+    ex('s2s-p2-w4-e6', 'Rope Triceps Pressdown', 3, 'isolation', { gif: '0860' }),
+    ex('s2s-p2-w4-e7', 'Crossover Crunch', 3, 'isolation', { core: true }),
+    ex('s2s-p2-w4-e8', 'Cable Woodchopper', 3, 'isolation', { core: true }),
+  ],
+};
+
+const s2sP2W5: WorkoutDay = {
+  id: 's2s-p2-w5', phase: 2,
+  name: 'Workout 5 — Shoulders, Legs, Calves (Single-Joint)',
+  shortName: 'Shoulders / Legs — Iso',
+  focus: 'Shoulders, Legs, Calves',
+  exercises: [
+    ex('s2s-p2-w5-e1', 'Dumbbell Lateral Raise', 4, 'isolation', { gif: '0396' }),
+    ex('s2s-p2-w5-e2', 'Cable Front Raise', 3, 'isolation'),
+    ex('s2s-p2-w5-e3', 'Lying Cable Rear Delt Flye', 3, 'isolation', { gif: '0253' }),
+    ex('s2s-p2-w5-e4', 'Leg Extension', 4, 'isolation', { gif: '0582' }),
+    ex('s2s-p2-w5-e5', 'Leg Curl', 4, 'isolation', { gif: '0576' }),
+    ex('s2s-p2-w5-e6', 'Seated Calf Raise', 3, 'isolation'),
+    ex('s2s-p2-w5-e7', 'Donkey or Leg Press Calf Raise', 3, 'isolation'),
+  ],
+};
+
+const s2sP2W6: WorkoutDay = {
+  id: 's2s-p2-w6', phase: 2,
+  name: 'Workout 6 — Back, Traps, Biceps (Single-Joint)',
+  shortName: 'Back / Traps / Biceps — Iso',
+  focus: 'Back, Traps, Biceps',
+  exercises: [
+    ex('s2s-p2-w6-e1', 'Lat Pulldown', 4, 'isolation', { gif: '0560' }),
+    ex('s2s-p2-w6-e2', 'Behind-the-Neck Pulldown', 3, 'isolation'),
+    ex('s2s-p2-w6-e3', 'Rope Straight-Arm Pulldown', 3, 'isolation'),
+    ex('s2s-p2-w6-e4', 'Dumbbell Shrug', 4, 'isolation'),
+    ex('s2s-p2-w6-e5', 'EZ-Bar Cable Curl', 3, 'isolation'),
+    ex('s2s-p2-w6-e6', 'Incline Dumbbell Curl', 3, 'isolation', { gif: '0320' }),
+    ex('s2s-p2-w6-e7', 'Dumbbell Hammer Curl', 3, 'isolation', { gif: '0352' }),
+    ex('s2s-p2-w6-e8', 'Dumbbell Reverse Wrist Curl', 3, 'isolation'),
+  ],
+};
+
+const shortcutToShredPlan: Plan = {
+  id: 's2s',
+  name: "Jim Stoppani's Shortcut to Shred",
+  shortName: 'Shortcut to Shred',
+  description: '6 weeks, 2 phases. 6 workouts with cardio acceleration between every set to torch fat.',
+  durationWeeks: 6,
+  weeksPerPhase: 3,
+  estimatedTime: '45-60 min',
+  weekConfigs: s2sWeekConfigs,
+  workoutDays: [
+    s2sP1W1, s2sP1W2, s2sP1W3, s2sP1W4, s2sP1W5, s2sP1W6,
+    s2sP2W1, s2sP2W2, s2sP2W3, s2sP2W4, s2sP2W5, s2sP2W6,
+  ],
+  dayLabels: ['Workout 1', 'Workout 2', 'Workout 3', 'Workout 4', 'Workout 5', 'Workout 6'],
+  cardioType: 'acceleration',
+  cardioAcceleration: {
+    note: 'Instead of resting between sets, do 1 minute of high-intensity cardio after every set. If a full minute is too much, drop to 30 seconds. Keep each burst as intense as possible.',
+    options: [
+      'KB Swing', 'Goblet Squat', 'Squat Jump', 'Box Jump', 'DB Step-up', 'BB Step-up',
+      'Sprints', 'Running in Place', 'Medicine Ball Slam', 'Dumbbell Lunge', 'Lunge Jumps',
+      'Side-to-Side Box Shuffle', 'Sledgehammer Swing', 'Battling Ropes', 'Rocket Jump',
+      'Lateral Bound', 'Lateral Box Jump', 'Mountain Climber', 'Jump Rope', 'Knee Tuck Jump',
+      'Tire Flip', 'Skipping (in place)', 'Elliptical', 'DB Clean', 'Step-up with Knee Raise',
+    ],
+  },
+};
+
+// All plans, in switcher order. hybrid stays first (default / existing users).
+export const plans: Plan[] = [hybridPlan, shortcutToShredPlan];
+
+export function getPlan(planId: string): Plan {
+  return plans.find(p => p.id === planId) || plans[0];
+}
+
+// Which phase a given week falls in (1-indexed)
+export function getPlanPhase(plan: Plan, weekNumber: number): number {
+  return Math.ceil(weekNumber / plan.weeksPerPhase);
+}
+
+export function getPhaseCount(plan: Plan): number {
+  return Math.ceil(plan.durationWeeks / plan.weeksPerPhase);
+}
+
+// The workout days to show for a given week. For plans whose exercises change
+// by phase (S2S), this returns only the current phase's workouts.
+export function getPlanDaysForWeek(plan: Plan, weekNumber: number): WorkoutDay[] {
+  const phased = plan.workoutDays.some(d => d.phase !== undefined);
+  if (!phased) return plan.workoutDays;
+  const phase = getPlanPhase(plan, weekNumber);
+  return plan.workoutDays.filter(d => d.phase === phase);
+}
+
+// Find the plan a given workout day belongs to
+export function getPlanForDay(dayId: string): Plan | undefined {
+  return plans.find(p => p.workoutDays.some(d => d.id === dayId));
+}
+
+// Get workout day by ID (searches every plan)
 export function getWorkoutDay(dayId: string): WorkoutDay | undefined {
-  return workoutDays.find(d => d.id === dayId);
+  for (const plan of plans) {
+    const day = plan.workoutDays.find(d => d.id === dayId);
+    if (day) return day;
+  }
+  return undefined;
 }
 

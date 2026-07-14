@@ -2,7 +2,6 @@
 
 import { useState } from 'react';
 import { ExerciseLog, deleteExerciseLog } from '@/lib/supabase';
-import { getWeekConfig } from '@/lib/program';
 import ConfirmDialog from './ConfirmDialog';
 
 interface WeightHistoryProps {
@@ -24,13 +23,9 @@ export default function WeightHistory({ logs, onDelete }: WeightHistoryProps) {
     });
   };
 
-  // Get rep range from notes or derive from week number
+  // Rep range is stored in notes when logged; fall back to the raw rep count
   const getRepRange = (log: ExerciseLog): string => {
     if (log.notes) return log.notes;
-    if (log.week_number) {
-      const weekConfig = getWeekConfig(log.week_number);
-      return weekConfig.reps;
-    }
     if (log.reps) return `${log.reps} reps`;
     return '';
   };

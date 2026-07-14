@@ -52,12 +52,21 @@ export async function logExercise(
 
 export async function getExerciseHistory(
   exerciseName: string,
-  limit: number = 10
+  limit: number = 10,
+  // Restrict history to a specific plan's workout days so logs from different
+  // plans that happen to share an exercise name stay separate.
+  dayIds?: string[]
 ): Promise<ExerciseLog[]> {
-  const { data, error } = await supabase
+  let query = supabase
     .from('exercise_logs')
     .select('*')
-    .eq('exercise_name', exerciseName)
+    .eq('exercise_name', exerciseName);
+
+  if (dayIds && dayIds.length > 0) {
+    query = query.in('workout_day', dayIds);
+  }
+
+  const { data, error } = await query
     .order('logged_at', { ascending: false })
     .limit(limit);
 

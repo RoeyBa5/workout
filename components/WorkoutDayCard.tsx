@@ -7,16 +7,17 @@ interface WorkoutDayCardProps {
   day: WorkoutDay;
   dayOfWeek: string;
   weekNumber: number;
+  planId: string;
   index: number;
 }
 
-export default function WorkoutDayCard({ day, dayOfWeek, weekNumber, index }: WorkoutDayCardProps) {
+export default function WorkoutDayCard({ day, dayOfWeek, weekNumber, planId, index }: WorkoutDayCardProps) {
   const exerciseCount = day.exercises.filter(e => !e.isCore).length;
   const coreCount = day.exercises.filter(e => e.isCore).length;
 
   return (
     <Link
-      href={`/day/${day.id}?week=${weekNumber}`}
+      href={`/day/${day.id}?week=${weekNumber}&plan=${planId}`}
       className={`block bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 hover:bg-[var(--card-hover)] hover:border-[var(--accent)] transition-all animate-slide-up opacity-0 stagger-${index + 1}`}
     >
       <div className="flex items-start justify-between mb-2">
@@ -24,7 +25,7 @@ export default function WorkoutDayCard({ day, dayOfWeek, weekNumber, index }: Wo
           <div className="text-xs text-[var(--muted)] uppercase tracking-wide">{dayOfWeek}</div>
           <h3 className="text-lg font-semibold mt-1">{day.shortName}</h3>
         </div>
-        <div className="bg-[var(--accent)] bg-opacity-20 text-[var(--accent)] text-xs font-medium px-2 py-1 rounded-full">
+        <div className="bg-[var(--accent)]/20 text-[var(--accent)] text-xs font-medium px-2 py-1 rounded-full">
           {exerciseCount} exercises
         </div>
       </div>

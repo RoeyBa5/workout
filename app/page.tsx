@@ -4,41 +4,66 @@ import { useState, useEffect } from 'react';
 import WeekSelector from '@/components/WeekSelector';
 import WorkoutDayCard from '@/components/WorkoutDayCard';
 import CardioCard from '@/components/CardioCard';
-import { workoutDays, weeklySchedule, getWeekConfig } from '@/lib/program';
+import CardioAccelerationCard from '@/components/CardioAccelerationCard';
+import PlanSwitcher from '@/components/PlanSwitcher';
+import {
+  plans,
+  getPlan,
+  getWeekConfig,
+  getPlanPhase,
+  getPhaseCount,
+  getPlanDaysForWeek,
+  DEFAULT_PLAN_ID,
+} from '@/lib/program';
+
+const weekStorageKey = (planId: string) => `currentWeek_${planId}`;
 
 export default function Home() {
+  const [planId, setPlanId] = useState(DEFAULT_PLAN_ID);
   const [currentWeek, setCurrentWeek] = useState(1);
-  const weekConfig = getWeekConfig(currentWeek);
 
-  // Load saved week from localStorage
+  const plan = getPlan(planId);
+  const weekConfig = getWeekConfig(plan, currentWeek);
+
+  // Load saved plan + week from localStorage
   useEffect(() => {
-    const savedWeek = localStorage.getItem('currentWeek');
-    if (savedWeek) {
-      setCurrentWeek(parseInt(savedWeek, 10));
-    }
+    const savedPlan = localStorage.getItem('currentPlanId');
+    const activePlan = savedPlan && plans.some(p => p.id === savedPlan) ? savedPlan : DEFAULT_PLAN_ID;
+    setPlanId(activePlan);
+
+    const savedWeek = localStorage.getItem(weekStorageKey(activePlan));
+    if (savedWeek) setCurrentWeek(parseInt(savedWeek, 10));
   }, []);
 
-  // Save week to localStorage
   const handleWeekChange = (week: number) => {
     setCurrentWeek(week);
-    localStorage.setItem('currentWeek', week.toString());
+    localStorage.setItem(weekStorageKey(planId), week.toString());
   };
 
-  // Get the workout day data
-  const trainingDays = weeklySchedule.filter(s => s.type === 'training');
-  const cardioDays = weeklySchedule.filter(s => s.type === 'cardio');
+  const handlePlanChange = (newPlanId: string) => {
+    setPlanId(newPlanId);
+    localStorage.setItem('currentPlanId', newPlanId);
+    // Restore this plan's own saved week (defaults to week 1)
+    const savedWeek = localStorage.getItem(weekStorageKey(newPlanId));
+    setCurrentWeek(savedWeek ? parseInt(savedWeek, 10) : 1);
+  };
+
+  const trainingDays = getPlanDaysForWeek(plan, currentWeek);
 
   return (
     <div className="px-4 py-6 max-w-lg mx-auto">
       {/* Header */}
-      <div className="mb-6">
-        <h1 className="text-2xl font-bold mb-1">Workout Tracker</h1>
-        <p className="text-[var(--muted)] text-sm">12-Week Hybrid Strength Program</p>
+      <div className="flex items-start justify-between gap-3 mb-6">
+        <div>
+          <h1 className="text-2xl font-bold mb-1">Workout Tracker</h1>
+          <p className="text-[var(--muted)] text-sm">{plan.name}</p>
+        </div>
+        <PlanSwitcher plans={plans} currentPlanId={planId} onPlanChange={handlePlanChange} />
       </div>
 
       {/* Week Selector */}
       <div className="mb-6">
-        <WeekSelector currentWeek={currentWeek} onWeekChange={handleWeekChange} />
+        <WeekSelector plan={plan} currentWeek={currentWeek} onWeekChange={handleWeekChange} />
       </div>
 
       {/* Week Info */}
@@ -64,45 +89,42 @@ export default function Home() {
 
       {/* Training Days */}
       <div className="mb-6">
-        <h2 className="text-lg font-semibold mb-3">Training Days</h2>
+        <h2 className="text-lg font-semibold mb-3">Workouts</h2>
         <div className="space-y-3">
-          {trainingDays.map((schedule, index) => {
-            const day = workoutDays.find(d => d.id === schedule.workout);
-            if (!day) return null;
-            return (
-              <WorkoutDayCard
-                key={day.id}
-                day={day}
-                dayOfWeek={schedule.day}
-                weekNumber={currentWeek}
-                index={index}
-              />
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Cardio Days */}
-      <div className="mb-6">
-        <h2 className="text-lg font-semibold mb-3">Cardio</h2>
-        <div className="space-y-3">
-          {cardioDays.map((schedule, index) => (
-            <CardioCard
-              key={schedule.workout}
-              type={schedule.workout === 'intervals' ? 'intervals' : 'steady-state'}
-              dayOfWeek={schedule.day}
+          {trainingDays.map((day, index) => (
+            <WorkoutDayCard
+              key={day.id}
+              day={day}
+              dayOfWeek={plan.dayLabels[index] ?? day.shortName}
               weekNumber={currentWeek}
-              index={index + 5}
+              planId={plan.id}
+              index={index}
             />
           ))}
         </div>
       </div>
 
+      {/* Cardio */}
+      <div className="mb-6">
+        <h2 className="text-lg font-semibold mb-3">Cardio</h2>
+        {plan.cardioType === 'sessions' ? (
+          <div className="space-y-3">
+            <CardioCard type="intervals" dayOfWeek="Saturday" weekNumber={currentWeek} index={5} />
+            <CardioCard type="steady-state" dayOfWeek="Sunday" weekNumber={currentWeek} index={6} />
+          </div>
+        ) : plan.cardioAcceleration ? (
+          <CardioAccelerationCard
+            note={plan.cardioAcceleration.note}
+            options={plan.cardioAcceleration.options}
+          />
+        ) : null}
+      </div>
+
       {/* Phase indicator */}
       <div className="text-center text-sm text-[var(--muted)]">
-        <span>Phase {Math.ceil(currentWeek / 4)} of 3</span>
+        <span>Phase {getPlanPhase(plan, currentWeek)} of {getPhaseCount(plan)}</span>
         <span className="mx-2">•</span>
-        <span>Week {((currentWeek - 1) % 4) + 1} of 4</span>
+        <span>Week {((currentWeek - 1) % plan.weeksPerPhase) + 1} of {plan.weeksPerPhase}</span>
       </div>
     </div>
   );
